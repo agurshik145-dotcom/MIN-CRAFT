@@ -1,0 +1,659 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>JS 3D Minecraft - Super Optimized Megaworld</title>
+    <style>
+        body {
+            margin: 0; padding: 0;
+            overflow: hidden;
+            font-family: 'Arial', sans-serif;
+            user-select: none;
+        }
+        #gameCanvas {
+            width: 100vw; height: 100vh;
+            display: block;
+        }
+        #crosshair {
+            position: absolute;
+            top: 50%; left: 50%;
+            width: 10px; height: 10px;
+            transform: translate(-50%, -50%);
+            color: white; font-size: 24px;
+            font-weight: bold; pointer-events: none;
+            z-index: 5;
+        }
+        #blocker {
+            position: absolute;
+            width: 100%; height: 100%;
+            background-color: rgba(0,0,0,0.85);
+            display: flex; flex-direction: column;
+            justify-content: center; align-items: center;
+            color: white; text-align: center;
+            cursor: pointer; z-index: 10;
+        }
+        /* КРЕАТИВНЫЙ ИНВЕНТАРЬ */
+        #creativeInventory {
+            display: none;
+            position: absolute;
+            top: 50%; left: 50%;
+            transform: translate(-50%, -50%);
+            width: 450px;
+            background: #c6c6c6;
+            border: 4px solid #555;
+            box-shadow: 0 0 20px rgba(0,0,0,0.6);
+            padding: 15px;
+            box-sizing: border-box;
+            z-index: 20;
+        }
+        #inventoryTitle {
+            margin: 0 0 12px 0;
+            font-size: 16px;
+            color: #373737;
+            font-weight: bold;
+            text-transform: uppercase;
+            text-align: center;
+        }
+        #gridContainer {
+            display: grid;
+            grid-template-columns: repeat(5, 1fr);
+            gap: 12px;
+            max-height: 280px;
+            overflow-y: auto;
+        }
+        .inv-slot {
+            width: 70px; height: 70px;
+            background: #8b8b8b;
+            border: 3px solid #373737;
+            border-right-color: #fff; border-bottom-color: #fff;
+            cursor: pointer;
+            box-sizing: border-box;
+            display: flex; flex-direction: column;
+            align-items: center; justify-content: flex-end;
+            position: relative;
+        }
+        .inv-slot canvas {
+            width: 100%; height: 100%;
+            image-rendering: pixelated;
+            position: absolute; top:0; left:0;
+        }
+        .inv-slot span {
+            position: relative;
+            font-size: 10px; color: white;
+            text-shadow: 1px 1px 1px black;
+            font-weight: bold; margin-bottom: 2px;
+            text-align: center; width: 100%;
+            overflow: hidden;
+        }
+        .inv-slot:hover {
+            border-color: #fff;
+            border-right-color: #373737; border-bottom-color: #373737;
+        }
+        /* ХОТБАР */
+        #hotbar {
+            position: absolute;
+            bottom: 20px; left: 50%;
+            transform: translateX(-50%);
+            display: flex;
+            background: rgba(20, 20, 20, 0.75);
+            padding: 6px;
+            border: 3px solid #3c3c3c;
+            border-radius: 4px;
+            z-index: 5;
+        }
+        .slot {
+            width: 65px; height: 65px;
+            margin: 0 5px;
+            border: 3px solid #555;
+            display: flex; flex-direction: column;
+            justify-content: center; align-items: center;
+            font-weight: bold; color: white;
+            font-size: 11px; text-shadow: 1px 1px 2px black;
+            text-align: center; box-sizing: border-box;
+        }
+        .slot.active {
+            border-color: #ffffff;
+            background: rgba(255, 255, 255, 0.25);
+            box-shadow: inset 0 0 10px rgba(255,255,255,0.5);
+        }
+    </style>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+
+    <div id="blocker">
+        <h1 style="font-size: 40px; margin-bottom: 10px; color: #4caf50;">MINECRAFT CREATIVE OPTIMIZED</h1>
+        <p>КЛИКНИ СЮДА, ЧТОБЫ ВОЙТИ В ИГРУ</p>
+        <p style="color: #bbb; font-size: 14px; max-width: 600px; line-height: 1.6;">
+            <strong>Управление:</strong> WASD — Ходить | Пробел — Прыгнуть | ЛКМ (зажать) — Ломать | ПКМ — Ставить<br>
+            <strong>Клавиша [ E ] — Открыть / Закрыть Креативный Инвентарь (20 блоков!)</strong><br>
+            Цифры 1, 2, 3 — Выбор активной ячейки хотбара для замены блока.
+        </p>
+    </div>
+
+    <div id="crosshair">+</div>
+
+    <div id="creativeInventory">
+        <div id="inventoryTitle">Выбери блок в хотбар</div>
+        <div id="gridContainer"></div>
+    </div>
+
+    <div id="hotbar">
+        <div id="slot1" class="slot active">Ячейка 1</div>
+        <div id="slot2" class="slot">Ячейка 2</div>
+        <div id="slot3" class="slot">Ячейка 3</div>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const blocker = document.getElementById('blocker');
+        const invMenu = document.getElementById('creativeInventory');
+        const gridContainer = document.getElementById('gridContainer');
+        
+        let isInventoryOpen = false;
+
+        // --- СЦЕНА ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0xa5d6a7); 
+        scene.fog = new THREE.FogExp2(0xa5d6a7, 0.015);
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+
+        scene.add(new THREE.AmbientLight(0xffffff, 0.8));
+        const sunLight = new THREE.DirectionalLight(0xffffff, 0.35);
+        sunLight.position.set(40, 60, 20);
+        scene.add(sunLight);
+
+        // --- БАЗА ДАННЫХ 20 БЛОКОВ И ПРОЦЕДУРНЫЕ ТЕКСТУРЫ ---
+        const blockTypesData = {
+            1:  { name: "Трава",      c1: "#5b8731", c2: "#4c7229", pattern: "noise" },
+            2:  { name: "Камень",     c1: "#737373", c2: "#5a5a5a", pattern: "noise" },
+            3:  { name: "Доски",      c1: "#b07c4a", c2: "#5c3e1f", pattern: "planks" },
+            4:  { name: "Булыжник",   c1: "#606060", c2: "#3a3a3a", pattern: "cobble" },
+            5:  { name: "Кирпич",     c1: "#9c3a2b", c2: "#d1d1d1", pattern: "bricks" },
+            6:  { name: "Песок",      c1: "#e0ca9b", c2: "#d1b984", pattern: "noise" },
+            7:  { name: "Гравий",     c1: "#57534e", c2: "#78716c", pattern: "noise" },
+            8:  { name: "Древесина",  c1: "#5c4033", c2: "#3d2b22", pattern: "log" },
+            9:  { name: "Листва",     c1: "#2e5c1e", c2: "#1c3b12", pattern: "noise" },
+            10: { name: "Стекло",     c1: "#e0f7fa", c2: "#ffffff", pattern: "glass" },
+            11: { name: "Золото",     c1: "#fbc02d", c2: "#fff59d", pattern: "noise" },
+            12: { name: "Железо",     c1: "#b0bec5", c2: "#cfd8dc", pattern: "noise" },
+            13: { name: "Алмаз",      c1: "#00e5ff", c2: "#b2fef7", pattern: "noise" },
+            14: { name: "Обсидиан",   c1: "#1a0f2e", c2: "#10061e", pattern: "noise" },
+            15: { name: "Кр. Шерсть", c1: "#d32f2f", c2: "#b71c1c", pattern: "noise" },
+            16: { name: "Сн. Шерсть", c1: "#1976d2", c2: "#0d47a1", pattern: "noise" },
+            17: { name: "Зл. Шерсть", c1: "#388e3c", c2: "#1b5e20", pattern: "noise" },
+            18: { name: "Глоустоун",  c1: "#fbc02d", c2: "#e65100", pattern: "cobble" },
+            19: { name: "Адский камень", c1: "#571c1c", c2: "#3b1010", pattern: "noise" },
+            20: { name: "Эндерняк",   c1: "#f5f5dc", c2: "#dedeb2", pattern: "noise" }
+        };
+
+        const materials = {};
+        const UIcanvases = {};
+
+        function makeTexturesAndMaterials() {
+            Object.keys(blockTypesData).forEach(id => {
+                const data = blockTypesData[id];
+                const canvasTex = document.createElement('canvas');
+                canvasTex.width = 16; canvasTex.height = 16;
+                const ctx = canvasTex.getContext('2d');
+
+                if (data.pattern === "noise") {
+                    for(let x=0; x<16; x++) {
+                        for(let y=0; y<16; y++) {
+                            ctx.fillStyle = Math.random() > 0.45 ? data.c1 : data.c2;
+                            ctx.fillRect(x, y, 1, 1);
+                        }
+                    }
+                } else if (data.pattern === "planks") {
+                    ctx.fillStyle = data.c1; ctx.fillRect(0, 0, 16, 16);
+                    ctx.fillStyle = data.c2;
+                    ctx.fillRect(0, 0, 16, 1); ctx.fillRect(0, 5, 16, 1);
+                    ctx.fillRect(0, 10, 16, 1); ctx.fillRect(0, 15, 16, 1);
+                    ctx.fillRect(4, 0, 1, 5); ctx.fillRect(12, 5, 1, 5); ctx.fillRect(8, 10, 1, 6);
+                } else if (data.pattern === "cobble") {
+                    ctx.fillStyle = data.c2; ctx.fillRect(0, 0, 16, 16);
+                    ctx.fillStyle = data.c1;
+                    ctx.fillRect(1, 1, 6, 3); ctx.fillRect(9, 1, 6, 3);
+                    ctx.fillRect(5, 5, 7, 3); ctx.fillRect(1, 9, 6, 3);
+                    ctx.fillRect(9, 9, 6, 3); ctx.fillRect(4, 13, 8, 3);
+                } else if (data.pattern === "bricks") {
+                    ctx.fillStyle = data.c1; ctx.fillRect(0, 0, 16, 16);
+                    ctx.fillStyle = data.c2;
+                    ctx.fillRect(0, 4, 16, 1); ctx.fillRect(0, 9, 16, 1); ctx.fillRect(0, 14, 16, 1);
+                    ctx.fillRect(4, 0, 1, 4); ctx.fillRect(12, 0, 1, 4);
+                    ctx.fillRect(8, 5, 1, 4); ctx.fillRect(2, 10, 1, 4); ctx.fillRect(10, 10, 1, 4);
+                } else if (data.pattern === "log") {
+                    ctx.fillStyle = data.c1; ctx.fillRect(0, 0, 16, 16);
+                    ctx.fillStyle = data.c2;
+                    ctx.fillRect(0, 0, 16, 2); ctx.fillRect(0, 14, 16, 2);
+                    ctx.fillRect(3, 2, 2, 12); ctx.fillRect(11, 2, 2, 12);
+                } else if (data.pattern === "glass") {
+                    ctx.fillStyle = "rgba(220, 245, 250, 0.4)"; ctx.fillRect(0, 0, 16, 16);
+                    ctx.fillStyle = data.c2;
+                    ctx.fillRect(0,0,16,1); ctx.fillRect(0,0,1,16);
+                    ctx.fillRect(15,0,1,16); ctx.fillRect(0,15,16,1);
+                    ctx.fillRect(3,3,2,2); ctx.fillRect(10,9,3,2);
+                }
+
+                UIcanvases[id] = canvasTex;
+
+                const texture = new THREE.CanvasTexture(canvasTex);
+                texture.magFilter = THREE.NearestFilter;
+                texture.minFilter = THREE.NearestFilter;
+                
+                materials[id] = new THREE.MeshLambertMaterial({ 
+                    map: texture, 
+                    transparent: data.pattern === "glass" ? true : false 
+                });
+            });
+        }
+        makeTexturesAndMaterials();
+
+        // --- НАПОЛНЕНИЕ КРЕАТИВ-ИНВЕНТАРЯ ---
+        Object.keys(blockTypesData).forEach(id => {
+            const slot = document.createElement('div');
+            slot.className = 'inv-slot';
+            slot.dataset.id = id;
+
+            const guiCanvas = document.createElement('canvas');
+            guiCanvas.width = 16; guiCanvas.height = 16;
+            guiCanvas.getContext('2d').drawImage(UIcanvases[id], 0, 0);
+            
+            const title = document.createElement('span');
+            title.innerText = blockTypesData[id].name;
+
+            slot.appendChild(guiCanvas);
+            slot.appendChild(title);
+            gridContainer.appendChild(slot);
+
+            slot.addEventListener('click', () => {
+                hotbarSlots[activeHotbarIndex] = parseInt(id);
+                updateHotbarUI();
+                toggleInventory(false);
+            });
+        });
+
+        let hotbarSlots = { 1: 1, 2: 2, 3: 3 }; 
+        let activeHotbarIndex = 1; 
+
+        function updateHotbarUI() {
+            for(let i = 1; i <= 3; i++) {
+                const bId = hotbarSlots[i];
+                const domSlot = document.getElementById('slot' + i);
+                domSlot.innerHTML = `${blockTypesData[bId].name}<br>[${i}]`;
+                domSlot.style.backgroundColor = blockTypesData[bId].c1;
+            }
+            if (heldItem) heldItem.material = materials[hotbarSlots[activeHotbarIndex]];
+        }
+
+        // --- ГЕНЕРАЦИЯ ОПТИМИЗИРОВАННОГО МИРА ---
+        const blockGeometry = new THREE.BoxGeometry(1, 1, 1);
+        const blocksArray = [];
+        const blocksMap = {}; // ХЭШ-КАРТА КЛЮЧЕЙ ДЛЯ БЫСТРОЙ КОЛЛИЗИИ O(1)
+
+        const WORLD_SIZE = 40; 
+        for (let x = -WORLD_SIZE; x <= WORLD_SIZE; x++) {
+            for (let z = -WORLD_SIZE; z <= WORLD_SIZE; z++) {
+                let height = Math.floor(Math.sin(x * 0.1) * Math.cos(z * 0.1) * 3.5);
+                createBlock(x, height, z, 1); 
+                createBlock(x, height - 1, z, 2); 
+            }
+        }
+
+        function createBlock(x, y, z, type) {
+            const mesh = new THREE.Mesh(blockGeometry, materials[type]);
+            mesh.position.set(x, y, z);
+            mesh.blockType = type;
+            scene.add(mesh);
+            blocksArray.push(mesh);
+            
+            // Записываем блок в сетку координат
+            blocksMap[`${x},${y},${z}`] = mesh;
+        }
+
+        // --- УМНАЯ СИСТЕМА КОЛЛИЗИЙ (ПРОВЕРКА ТОЛЬКО БЛИЖАЙШИХ КУБОВ) ---
+        camera.position.set(0, 8, 0);
+        let playerVelocityY = 0;
+        let isGrounded = false;
+        
+        const PLAYER_SPEED = 0.09;
+        const GRAVITY = 0.009;
+        const JUMP_FORCE = 0.17;
+        const pRadius = 0.28; 
+        const pHeight = 1.6;
+
+        let keys = {};
+        let yaw = 0, pitch = 0;
+
+        function checkPlayerBlockCollision(px, py, pz, block) {
+            let pMinX = px - pRadius, pMaxX = px + pRadius;
+            let pMinZ = pz - pRadius, pMaxZ = pz + pRadius;
+            let pMinY = py - pHeight + 0.15, pMaxY = py + 0.2; 
+
+            let bMinX = block.position.x - 0.5, bMaxX = block.position.x + 0.5;
+            let bMinY = block.position.y - 0.5, bMaxY = block.position.y + 0.5;
+            let bMinZ = block.position.z - 0.5, bMaxZ = block.position.z + 0.5;
+
+            return (pMinX < bMaxX && pMaxX > bMinX) &&
+                   (pMinY < bMaxY && pMaxY > bMinY) &&
+                   (pMinZ < bMaxZ && pMaxZ > bMinZ);
+        }
+
+        // Ищем коллизию только в радиусе 2 блоков от игрока
+        function isColliding(nx, ny, nz) {
+            let pX = Math.floor(nx);
+            let pY = Math.floor(ny);
+            let pZ = Math.floor(nz);
+
+            for (let x = pX - 2; x <= pX + 2; x++) {
+                for (let y = pY - 3; y <= pY + 2; y++) {
+                    for (let z = pZ - 2; z <= pZ + 2; z++) {
+                        let block = blocksMap[`${x},${y},${z}`];
+                        if (block && checkPlayerBlockCollision(nx, ny, nz, block)) {
+                            return block;
+                        }
+                    }
+                }
+            }
+            return null;
+        }
+
+        // Оптимизированный поиск высоты пола под ногами
+        function getExactGroundY(px, py, pz) {
+            let highestFloorY = -20;
+            let pX = Math.floor(px);
+            let pY = Math.floor(py);
+            let pZ = Math.floor(pz);
+
+            for (let x = pX - 2; x <= pX + 2; x++) {
+                for (let z = pZ - 2; z <= pZ + 2; z++) {
+                    for (let y = pY - 3; y <= pY + 1; y++) {
+                        let b = blocksMap[`${x},${y},${z}`];
+                        if (b) {
+                            let pMinX = px - pRadius, pMaxX = px + pRadius;
+                            let pMinZ = pz - pRadius, pMaxZ = pz + pRadius;
+                            if (pMinX < b.position.x + 0.5 && pMaxX > b.position.x - 0.5 && 
+                                pMinZ < b.position.z + 0.5 && pMaxZ > b.position.z - 0.5) {
+                                if (py >= b.position.y + 0.3) {
+                                    let top = b.position.y + 0.5 + pHeight;
+                                    if (top > highestFloorY) highestFloorY = top;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            return highestFloorY;
+        }
+
+        // --- РУКА И ПРЕДМЕТ В НЕЙ (ВЫДВИНУТЫ ВПЕРЕД) ---
+        scene.add(camera);
+        
+        const handGeo = new THREE.BoxGeometry(0.12, 0.12, 0.4);
+        const playerHand = new THREE.Mesh(handGeo, new THREE.MeshLambertMaterial({ color: 0xffcd94 }));
+        playerHand.position.set(0.35, -0.3, -0.55);
+        playerHand.rotation.set(0.1, -0.2, 0);
+        camera.add(playerHand);
+
+        const itemGeo = new THREE.BoxGeometry(0.12, 0.12, 0.12);
+        const heldItem = new THREE.Mesh(itemGeo, materials[hotbarSlots[activeHotbarIndex]]);
+        heldItem.position.set(0.34, -0.22, -0.75); // Идеально на кончике руки!
+        camera.add(heldItem);
+
+        updateHotbarUI();
+
+        // --- СИСТЕМА ТРЕЩИН ---
+        const crackCanvas = document.createElement('canvas');
+        crackCanvas.width = 64; crackCanvas.height = 64;
+        const crackCtx = crackCanvas.getContext('2d');
+        const crackTexture = new THREE.CanvasTexture(crackCanvas);
+        crackTexture.magFilter = THREE.NearestFilter;
+
+        const crackMat = new THREE.MeshBasicMaterial({ map: crackTexture, transparent: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+        const crackOverlay = new THREE.Mesh(new THREE.BoxGeometry(1.01, 1.01, 1.01), crackMat);
+        crackOverlay.visible = false;
+        scene.add(crackOverlay);
+
+        function drawCracksTexture(progressRatio) {
+            crackCtx.clearRect(0, 0, 64, 64);
+            if (progressRatio <= 0) {
+                crackTexture.needsUpdate = true;
+                return;
+            }
+            crackCtx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
+            crackCtx.lineWidth = 3;
+            
+            let steps = Math.floor(progressRatio * 6);
+            crackCtx.beginPath();
+            for (let i = 0; i <= steps; i++) {
+                crackCtx.moveTo(32, 32);
+                crackCtx.lineTo(32 + (Math.sin(i * 1.2) * 28), 32 + (Math.cos(i * 1.2) * 28));
+                if (progressRatio > 0.4) {
+                    crackCtx.lineTo(10 + Math.random()*40, 10 + Math.random()*40);
+                }
+            }
+            crackCtx.stroke();
+            crackTexture.needsUpdate = true;
+        }
+
+        // --- ЛОГИКА ОКНА ИНВЕНТАРЯ ---
+        function toggleInventory(forceState) {
+            isInventoryOpen = forceState !== undefined ? forceState : !isInventoryOpen;
+            if (isInventoryOpen) {
+                document.exitPointerLock();
+                invMenu.style.display = 'block';
+            } else {
+                canvas.requestPointerLock();
+                invMenu.style.display = 'none';
+            }
+        }
+
+        // --- ИНПУТ КЛАВИАТУРЫ И МЫШИ ---
+        let isLMBDown = false;
+        let breakingBlock = null;
+        let breakProgress = 0;
+        const TIME_TO_BREAK = 40; 
+
+        blocker.addEventListener('click', () => { if(!isInventoryOpen) canvas.requestPointerLock(); });
+        
+        document.addEventListener('pointerlockchange', () => {
+            if (document.pointerLockElement === canvas) {
+                blocker.style.display = 'none';
+                invMenu.style.display = 'none';
+                isInventoryOpen = false;
+            } else {
+                if (!isInventoryOpen) blocker.style.display = 'flex';
+            }
+        });
+
+        document.addEventListener('mousemove', (e) => {
+            if (document.pointerLockElement !== canvas || isInventoryOpen) return;
+            yaw -= e.movementX * 0.0022;
+            pitch -= e.movementY * 0.0022;
+            pitch = Math.max(-Math.PI/2 + 0.05, Math.min(Math.PI/2 - 0.05, pitch));
+            camera.rotation.set(pitch, yaw, 0, 'YXZ');
+        });
+
+        window.addEventListener('keydown', (e) => {
+            if (e.code === 'KeyE') {
+                e.preventDefault();
+                toggleInventory();
+                return;
+            }
+            if (isInventoryOpen) return;
+
+            keys[e.code] = true;
+            if (e.code === 'Digit1') switchSlot(1);
+            if (e.code === 'Digit2') switchSlot(2);
+            if (e.code === 'Digit3') switchSlot(3);
+        });
+        window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+
+        function switchSlot(slotNum) {
+            activeHotbarIndex = slotNum;
+            document.querySelectorAll('.slot').forEach(s => s.classList.remove('active'));
+            document.getElementById('slot' + slotNum).classList.add('active');
+            heldItem.material = materials[hotbarSlots[activeHotbarIndex]];
+        }
+
+        const raycaster = new THREE.Raycaster();
+        const centerMouse = new THREE.Vector2(0, 0);
+
+        window.addEventListener('mousedown', (e) => {
+            if (document.pointerLockElement !== canvas || isInventoryOpen) return;
+            if (e.button === 0) isLMBDown = true; 
+            
+            if (e.button === 2) { 
+                raycaster.setFromCamera(centerMouse, camera);
+                const intersects = raycaster.intersectObjects(blocksArray);
+                if (intersects.length > 0 && intersects[0].distance < 6) {
+                    const hit = intersects[0];
+                    const normal = hit.face.normal;
+                    const newPos = hit.object.position.clone().add(normal);
+                    
+                    let bx = Math.round(newPos.x);
+                    let by = Math.round(newPos.y);
+                    let bz = Math.round(newPos.z);
+                    
+                    let currentSelectedType = hotbarSlots[activeHotbarIndex];
+                    createBlock(bx, by, bz, currentSelectedType);
+                    
+                    if(isColliding(camera.position.x, camera.position.y, camera.position.z)) {
+                        let last = blocksArray.pop();
+                        scene.remove(last);
+                        delete blocksMap[`${bx},${by},${bz}`];
+                    }
+                }
+            }
+        });
+
+        window.addEventListener('mouseup', (e) => {
+            if (e.button === 0) {
+                isLMBDown = false;
+                resetBreaking();
+            }
+        });
+
+        function resetBreaking() {
+            breakingBlock = null;
+            breakProgress = 0;
+            crackOverlay.visible = false;
+            drawCracksTexture(0);
+        }
+
+        window.addEventListener('contextmenu', e => e.preventDefault());
+
+        // --- ДОБЫЧА БЛОКА С ТРЕЩИНАМИ ---
+        function handleBlockBreaking() {
+            if (!isLMBDown || isInventoryOpen) return;
+
+            raycaster.setFromCamera(centerMouse, camera);
+            const intersects = raycaster.intersectObjects(blocksArray);
+
+            if (intersects.length > 0 && intersects[0].distance < 6) {
+                let currentHit = intersects[0].object;
+
+                if (breakingBlock === currentHit) {
+                    breakProgress++;
+                    
+                    crackOverlay.position.copy(breakingBlock.position);
+                    crackOverlay.visible = true;
+                    drawCracksTexture(breakProgress / TIME_TO_BREAK);
+
+                    playerHand.position.z = -0.55 + Math.sin(Date.now() * 0.025) * 0.04;
+                    heldItem.position.z = -0.75 + Math.sin(Date.now() * 0.025) * 0.04;
+
+                    if (breakProgress >= TIME_TO_BREAK) {
+                        scene.remove(breakingBlock);
+                        let index = blocksArray.indexOf(breakingBlock);
+                        if (index > -1) blocksArray.splice(index, 1);
+                        
+                        // Удаляем блок из хэш-карты коллизий
+                        delete blocksMap[`${breakingBlock.position.x},${breakingBlock.position.y},${breakingBlock.position.z}`];
+                        
+                        resetBreaking();
+                    }
+                } else {
+                    resetBreaking();
+                    breakingBlock = currentHit;
+                }
+            } else {
+                resetBreaking();
+            }
+        }
+
+        // --- ДВИЖЕНИЕ ИГРОКА ---
+        function updatePlayer() {
+            if (document.pointerLockElement !== canvas || isInventoryOpen) return;
+
+            const forward = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)).negate();
+            const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+            const moveDirection = new THREE.Vector3();
+
+            if (keys['KeyW']) moveDirection.add(forward);
+            if (keys['KeyS']) moveDirection.sub(forward);
+            if (keys['KeyA']) moveDirection.sub(right);
+            if (keys['KeyD']) moveDirection.add(right);
+            moveDirection.normalize().multiplyScalar(PLAYER_SPEED);
+
+            let oldX = camera.position.x;
+            camera.position.x += moveDirection.x;
+            if (isColliding(camera.position.x, camera.position.y, camera.position.z)) camera.position.x = oldX;
+
+            let oldZ = camera.position.z;
+            camera.position.z += moveDirection.z;
+            if (isColliding(camera.position.x, camera.position.y, camera.position.z)) camera.position.z = oldZ;
+
+            playerVelocityY -= GRAVITY;
+            camera.position.y += playerVelocityY;
+
+            let groundY = getExactGroundY(camera.position.x, camera.position.y, camera.position.z);
+            if (camera.position.y <= groundY) {
+                camera.position.y = groundY;
+                playerVelocityY = 0;
+                isGrounded = true;
+            } else {
+                isGrounded = false;
+            }
+
+            if (keys['Space'] && isGrounded) {
+                playerVelocityY = JUMP_FORCE;
+                isGrounded = false;
+            }
+
+            if (camera.position.y < -30) {
+                camera.position.set(0, 10, 0);
+                playerVelocityY = 0;
+            }
+
+            if (!isLMBDown) {
+                playerHand.position.z = -0.55;
+                heldItem.position.z = -0.75;
+            }
+        }
+
+        // --- ЦИКЛ РЕНДЕРА ---
+        function animate() {
+            requestAnimationFrame(animate);
+
+            updatePlayer();
+            handleBlockBreaking();
+
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    </script>
+</body>
+</html>
